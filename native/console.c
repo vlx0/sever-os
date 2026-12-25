@@ -146,7 +146,7 @@ static int command(void) {
         line("net  dhcp  ping IP  dns NAME  nettest  security  crypto  systest");
         line("install /media/FILE.APP   ls /apps   run /apps/FILE.APP");
         line("whoami  users  useradd NAME PASS  login NAME PASS  logout  passwd OLD NEW");
-        line("fuzz  ls -l /home");
+        line("fuzz  ls -l /home  tcp IP PORT TEXT  https IP PORT HOST PATH  tls");
     } else if (equals(name, "poweroff")) {
         if (!require_admin("poweroff")) return 0;
         line("Powering off...");
@@ -284,6 +284,13 @@ static int command(void) {
         process_kpti_selftest(line);
         accounts_selftest(line);
         iommu_selftest(line);
+        tls_selftest(line);
+    } else if (equals(name, "tcp")) {
+        net_tcp_command(args, line);
+    } else if (equals(name, "https")) {
+        net_https_command(args, line);
+    } else if (equals(name, "tls")) {
+        tls_selftest(line);
     } else if (equals(name, "fuzz")) {
         home_fuzz(line);
         usb_fuzz(line);

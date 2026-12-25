@@ -379,6 +379,12 @@ static int net_dispatch(void) {
         return 0;
     }
     if (ip[9] == 1) return net_handle_icmp(ip, total);
+    if (ip[9] == 6) {
+        if (total < ihl + 20) { ++net_bad; return 0; }
+        if (tcp_input(ip, total)) return 1;
+        ++net_filtered;
+        return 0;
+    }
     if (ip[9] == 17) {
         if (total < ihl + 8) { ++net_bad; return 0; }
         unsigned ulen = be16(ip + ihl + 4);
@@ -402,6 +408,15 @@ static int net_poll(uint64_t deadline) {
     }
     return 0;
 }
+
+int net_ip_send(uint32_t dst_ip, uint8_t proto, const uint8_t *payload, unsigned length) {
+    return ip_send(dst_ip, proto, payload, length, NULL);
+}
+
+int net_poll_packets(uint64_t deadline) { return net_poll(deadline); }
+uint32_t net_local_ip(void) { return net_ip; }
+static int net_ensure(void);
+int net_link_up(void) { return net_ensure(); }
 
 static int udp_checksum_ok(const uint8_t *ip, const uint8_t *udp, unsigned ulen) {
     if (be16(udp + 6) == 0) return 1; /* checksum is optional in IPv4 */
@@ -1216,5 +1231,119 @@ void net_selftest(void (*show)(const char *)) {
     serial_hex(failed);
     serial_text(" fuzz=");
     serial_hex(fuzz);
+    serial_text("\r\n");
+}
+
+void net_tcp_command(const char *args, void (*show)(const char *)) {
+    char host[24], port_text[8], text[96];
+    unsigned n = 0;
+    while (*args == ' ') ++args;
+    while (*args && *args != ' ' && n + 1 < sizeof(host)) host[n++] = *args++;
+    host[n] = 0;
+    while (*args == ' ') ++args;
+    n = 0;
+    while (*args && *args != ' ' && n + 1 < sizeof(port_text)) port_text[n++] = *args++;
+    port_text[n] = 0;
+    while (*args == ' ') ++args;
+    n = 0;
+    while (*args && n + 1 < sizeof(text)) text[n++] = *args++;
+    text[n] = 0;
+    uint32_t ip;
+    unsigned port = 0;
+    if (!parse_ip(host, &ip) || !port_text[0]) { show("Usage: tcp IP PORT TEXT"); return; }
+    for (unsigned i = 0; port_text[i]; ++i) {
+        if (port_text[i] < '0' || port_text[i] > '9') { show("Usage: tcp IP PORT TEXT"); return; }
+        port = port * 10 + (unsigned)(port_text[i] - '0');
+        if (port > 65535) { show("Bad port."); return; }
+    }
+    if (tcp_connect(ip, (uint16_t)port) != 0) {
+        show("TCP connect failed.");
+        serial_text("SEVER NATIVE: TCP connect=0x0\r\n");
+        return;
+    }
+    if (n && tcp_write((const uint8_t *)text, n) != 0) {
+        show("TCP send failed.");
+        tcp_close();
+        serial_text("SEVER NATIVE: TCP connect=0x1 send=0x0\r\n");
+        return;
+    }
+    char reply[160];
+    unsigned total = 0;
+    while (total + 1 < sizeof(reply)) {
+        int count = tcp_read((uint8_t *)reply + total, sizeof(reply) - 1 - total, 150);
+        if (count <= 0) break;
+        total += (unsigned)count;
+    }
+    reply[total] = 0;
+    if (total) show(reply);
+    tcp_close();
+    serial_text("SEVER NATIVE: TCP connect=0x1 bytes=");
+    serial_hex(total);
+    serial_text("\r\n");
+}
+
+void net_https_command(const char *args, void (*show)(const char *)) {
+    char ip_text[24], port_text[8], host[64], path[64];
+    unsigned n = 0;
+    while (*args == ' ') ++args;
+    while (*args && *args != ' ' && n + 1 < sizeof(ip_text)) ip_text[n++] = *args++;
+    ip_text[n] = 0;
+    while (*args == ' ') ++args;
+    n = 0;
+    while (*args && *args != ' ' && n + 1 < sizeof(port_text)) port_text[n++] = *args++;
+    port_text[n] = 0;
+    while (*args == ' ') ++args;
+    n = 0;
+    while (*args && *args != ' ' && n + 1 < sizeof(host)) host[n++] = *args++;
+    host[n] = 0;
+    while (*args == ' ') ++args;
+    n = 0;
+    while (*args && *args != ' ' && n + 1 < sizeof(path)) path[n++] = *args++;
+    path[n] = 0;
+    uint32_t ip;
+    unsigned port = 0;
+    if (!parse_ip(ip_text, &ip) || !port_text[0] || !host[0]) {
+        show("Usage: https IP PORT HOST PATH");
+        return;
+    }
+    for (unsigned i = 0; port_text[i]; ++i) {
+        if (port_text[i] < '0' || port_text[i] > '9') { show("Usage: https IP PORT HOST PATH"); return; }
+        port = port * 10 + (unsigned)(port_text[i] - '0');
+        if (port > 65535) { show("Bad port."); return; }
+    }
+    if (!path[0]) { path[0] = '/'; path[1] = 0; }
+    if (tls_connect(ip, (uint16_t)port, host) != 0) {
+        show("TLS handshake failed.");
+        serial_text("SEVER NATIVE: TLS connect=0x0\r\n");
+        return;
+    }
+    char request[256];
+    unsigned length = 0;
+    const char *parts[] = {"GET ", path, " HTTP/1.0\r\nHost: ", host, "\r\n\r\n"};
+    for (unsigned i = 0; i < sizeof(parts) / sizeof(parts[0]); ++i) {
+        const char *s = parts[i];
+        while (*s && length + 1 < sizeof(request)) request[length++] = *s++;
+    }
+    if (tls_write((const uint8_t *)request, length) != 0) {
+        show("TLS send failed.");
+        tls_close();
+        serial_text("SEVER NATIVE: TLS connect=0x1 send=0x0\r\n");
+        return;
+    }
+    char reply[512];
+    unsigned total = 0;
+    while (total + 1 < sizeof(reply)) {
+        int count = tls_read((uint8_t *)reply + total, sizeof(reply) - 1 - total);
+        if (count <= 0) break;
+        total += (unsigned)count;
+    }
+    reply[total] = 0;
+    for (unsigned i = 0; i < total; ++i) {
+        if (reply[i] == '\r' || reply[i] == '\n') { reply[i] = 0; break; }
+    }
+    if (total) show(reply);
+    tls_close();
+    serial_text("SEVER NATIVE: TLS connect=0x1 bytes=");
+    serial_hex(total);
     serial_text("\r\n");
 }

@@ -39,6 +39,50 @@ def machine_info(machine):
     return fields
 
 
+def host_ipv4():
+    """Return a host IPv4 address that accepts connections from this machine."""
+    candidates = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if not ip.startswith("127.") and ip not in candidates:
+                candidates.append(ip)
+    except OSError:
+        pass
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect(("8.8.8.8", 80))
+        ip = probe.getsockname()[0]
+        if ip not in candidates:
+            candidates.append(ip)
+    except OSError:
+        pass
+    finally:
+        probe.close()
+    for ip in candidates:
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("0.0.0.0", 0))
+        server.listen(1)
+        server.settimeout(1)
+        port = server.getsockname()[1]
+        try:
+            client = socket.create_connection((ip, port), timeout=1)
+            try:
+                conn, _ = server.accept()
+                conn.close()
+                return ip
+            except OSError:
+                pass
+            finally:
+                client.close()
+        except OSError:
+            pass
+        finally:
+            server.close()
+    raise RuntimeError("No reachable host IPv4 address")
+
+
 def desktop_machine():
     return "Sever Desktop" if (BASE / "Sever Desktop" / "Sever Desktop.vbox").is_file() else VM
 
@@ -516,6 +560,9 @@ def check_hardware(machine, serial, work):
     capture_line(machine, work / "systest.png", "DMA: OK")
     if not re.search(rb"SEVER NATIVE: IOMMU passed=0x[0-9a-f]+ failed=0x0+\r\n", serial.read_bytes()):
         raise RuntimeError("DMA guard self-test failed")
+    capture_line(machine, work / "systest.png", "TLS: OK")
+    if not re.search(rb"SEVER NATIVE: TLS passed=0x[0-9a-f]+ failed=0x0+\r\n", serial.read_bytes()):
+        raise RuntimeError("TLS self-test failed")
     command("fuzz")
     for name in ("disk", "usb", "gui"):
         if not re.search(rb"SEVER NATIVE: FUZZ " + name.encode() + rb" passed=0x[0-9a-f]+ failed=0x0+\r\n",
@@ -651,7 +698,72 @@ def check_network(memory, iso=ISO):
                                offset, timeout=10)
         if int(match[2], 16) != 0 or int(match[1], 16) < 21 or int(match[3], 16) < 256:
             raise RuntimeError(f"Nettest failed: passed={match[1]!r} failed={match[2]!r} fuzz={match[3]!r}")
-        print(f"PASS network: e1000 link, DHCP 10.0.2.15, gateway ping 4/4, DNS example.com={dns_ip}, nettest {int(match[1], 16)}/21, fuzz {int(match[3], 16)} frames")
+        nettest_passed, fuzz_frames = int(match[1], 16), int(match[3], 16)
+        import socket
+        import threading
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("0.0.0.0", 0))
+        server.listen(1)
+        server.settimeout(30)
+        tcp_port = server.getsockname()[1]
+        received = []
+        def echo():
+            try:
+                conn, _ = server.accept()
+                conn.settimeout(5)
+                data = conn.recv(1024)
+                received.append(data)
+                conn.sendall(b"ECHO:" + data)
+                conn.close()
+            except OSError:
+                pass
+            finally:
+                server.close()
+        threading.Thread(target=echo, daemon=True).start()
+        host_ip = host_ipv4()
+        offset = serial.stat().st_size
+        vbox("controlvm", machine, "keyboardputstring", f"tcp {host_ip} {tcp_port} hello-tcp")
+        vbox("controlvm", machine, "keyboardputscancode", "1c", "9c")
+        match = wait_for_guest(serial, rb"SEVER NATIVE: TCP connect=0x0*1 bytes=0x0*([0-9a-f]+)\r\n", offset, timeout=20)
+        if int(match[1], 16) != len(b"ECHO:hello-tcp") or received != [b"hello-tcp"]:
+            raise RuntimeError(f"TCP echo mismatch: bytes={match[1]!r} received={received!r}")
+        capture_line(machine, work / "tcp.png", "ECHO:hello-tcp")
+        import ssl
+        tls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
+        tls_context.maximum_version = ssl.TLSVersion.TLSv1_2
+        tls_context.set_ciphers("AES128-GCM-SHA256:@SECLEVEL=0")
+        tls_context.load_cert_chain(str(ROOT / "tests" / "tls-server.pem"),
+                                    str(ROOT / "tests" / "tls-server.key"))
+        tls_server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        tls_server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        tls_server.bind(("0.0.0.0", 0))
+        tls_server.listen(1)
+        tls_server.settimeout(30)
+        tls_port = tls_server.getsockname()[1]
+        tls_received = []
+        def serve_tls():
+            try:
+                conn, _ = tls_server.accept()
+                conn.settimeout(10)
+                with tls_context.wrap_socket(conn, server_side=True) as tls:
+                    data = tls.recv(1024)
+                    tls_received.append(data)
+                    tls.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nHELLO")
+            except OSError:
+                pass
+            finally:
+                tls_server.close()
+        threading.Thread(target=serve_tls, daemon=True).start()
+        offset = serial.stat().st_size
+        vbox("controlvm", machine, "keyboardputstring", f"https {host_ip} {tls_port} sever.test /")
+        vbox("controlvm", machine, "keyboardputscancode", "1c", "9c")
+        match = wait_for_guest(serial, rb"SEVER NATIVE: TLS connect=0x0*1 bytes=0x0*([0-9a-f]+)\r\n", offset, timeout=25)
+        if int(match[1], 16) < len(b"HTTP/1.0 200 OK") or tls_received != [b"GET / HTTP/1.0\r\nHost: sever.test\r\n\r\n"]:
+            raise RuntimeError(f"TLS request mismatch: bytes={match[1]!r} received={tls_received!r}")
+        capture_line(machine, work / "tls.png", "HTTP/1.0 200 OK")
+        print(f"PASS network: e1000 link, DHCP 10.0.2.15, gateway ping 4/4, DNS example.com={dns_ip}, nettest {nettest_passed}/21, fuzz {fuzz_frames} frames, TCP echo {host_ip}:{tcp_port}, TLS 1.2 {host_ip}:{tls_port}")
     finally:
         if machine_info(machine)["VMState"] in {"running", "paused", "stuck", "gurumeditation"}:
             vbox("controlvm", machine, "poweroff")

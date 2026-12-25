@@ -390,6 +390,37 @@ uint32_t rtc_seconds(void) {
     return (uint32_t)(hour * 3600u + minute * 60u + second);
 }
 
+static uint32_t rtc_days(int year, unsigned month, unsigned day) {
+    int y = year - (month <= 2);
+    int era = (y >= 0 ? y : y - 399) / 400;
+    unsigned yoe = (unsigned)(y - era * 400);
+    unsigned doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return (uint32_t)(era * 146097 + (int)doe - 719468);
+}
+
+uint32_t rtc_epoch_seconds(void) {
+    if (!rtc_wait()) return UINT32_MAX;
+    uint8_t second = cmos_read(0x00), minute = cmos_read(0x02), hour = cmos_read(0x04);
+    uint8_t day = cmos_read(0x07), month = cmos_read(0x08), year = cmos_read(0x09);
+    uint8_t regb = cmos_read(0x0b);
+    uint8_t century = fadt && fadt->century ? cmos_read(fadt->century) : cmos_read(0x32);
+    if (!(regb & 0x04)) {
+        second = from_bcd(second);
+        minute = from_bcd(minute);
+        hour = (uint8_t)(from_bcd(hour & 0x7f) | (hour & 0x80));
+        day = from_bcd(day);
+        month = from_bcd(month);
+        year = from_bcd(year);
+        century = from_bcd(century);
+    }
+    if (!(regb & 0x02) && (hour & 0x80)) hour = (uint8_t)(((hour & 0x7f) + 12) % 24);
+    hour &= 0x7f;
+    if (second > 59 || minute > 59 || hour > 23 || day < 1 || day > 31 || month < 1 || month > 12) return UINT32_MAX;
+    int full_year = (century >= 19 && century <= 21 ? century * 100 : 2000) + year;
+    return rtc_days(full_year, month, day) * 86400u + (uint32_t)hour * 3600u + (uint32_t)minute * 60u + second;
+}
+
 void rtc_report(void (*show)(const char *)) {
     if (!rtc_wait()) {
         show("RTC unavailable.");
