@@ -216,7 +216,7 @@ def text_visible(path, text, exact=False):
                            == bool(row & (16 >> x))
                            for i, c in enumerate(text) for y, row in enumerate(glyphs[c])
                            for x in range(5))
-                       for top in range(182, min(182 + 14*20, im.height - 13), 20))
+                       for top in range(182, min(182 + 16*20, im.height - 13), 20))
     except (OSError, IndexError):
         return False
 
@@ -499,6 +499,9 @@ def check_hardware(machine, serial, work):
     capture_line(machine, work / "security.png", "Kernel base:")
     capture_line(machine, work / "security.png", "Kernel signature: OK")
     capture_line(machine, work / "security.png", "KPTI: user page tables map trampoline, IDT, TSS, stacks only")
+    capture_line(machine, work / "security.png", "DMA: bus master on 3 devices, off 5, IOMMU absent")
+    if not re.search(rb"SEVER NATIVE: IOMMU kind=0x0+ allowed=0x0*3 blocked=0x0*5\r\n", serial.read_bytes()):
+        raise RuntimeError("Missing DMA guard report")
     command("crypto")
     capture_line(machine, work / "crypto.png", "Ed25519: OK")
     if not re.search(rb"SEVER NATIVE: CRYPTO ed25519=0x0*1\r\n", serial.read_bytes()):
@@ -510,6 +513,9 @@ def check_hardware(machine, serial, work):
     capture_line(machine, work / "systest.png", "KPTI: OK")
     if not re.search(rb"SEVER NATIVE: KPTI passed=0x[0-9a-f]+ failed=0x0+\r\n", serial.read_bytes()):
         raise RuntimeError("KPTI self-test failed")
+    capture_line(machine, work / "systest.png", "DMA: OK")
+    if not re.search(rb"SEVER NATIVE: IOMMU passed=0x[0-9a-f]+ failed=0x0+\r\n", serial.read_bytes()):
+        raise RuntimeError("DMA guard self-test failed")
     print(f"PASS hardware: CPU {cpu[1].decode()} and {int(pci[1], 16)} PCI devices, cpu, pci, gpu, acpi, smbios, battery, rtc and security commands")
 
 
@@ -787,6 +793,8 @@ def check_accounts(machine, serial, work, memory, iso, disk, editor_open):
         offset = serial.stat().st_size
         vbox("controlvm", machine, "keyboardputstring", "t")
         wait_for_guest(serial, rb"SEVER NATIVE: CONSOLE READY\r\n", offset)
+    type_command("clear")
+    time.sleep(0.3)
     command("whoami", rb"WHOAMI name=admin uid=0x0+ admin=0x0*1\r\n")
     command("useradd bob secret", rb"USERADD ok=0x0*1 uid=0x0+\r\n")
     command("login bob secret", rb"LOGIN ok=0x0*1 uid=0x0*3e9\r\n")

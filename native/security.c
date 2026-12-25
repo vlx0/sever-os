@@ -473,11 +473,6 @@ void security_report(void (*show)(const char *)) {
     *p = 0;
     show(line);
     p = line;
-    p = append(p, "Kernel base: ");
-    p = append_hex(p, (uint64_t)(uintptr_t)__ImageBase);
-    *p = 0;
-    show(line);
-    p = line;
     p = append(p, "Kernel: text ");
     p = append_flags(p, page_flags(sec_text));
     p = append(p, ", rodata ");
@@ -489,6 +484,11 @@ void security_report(void (*show)(const char *)) {
     p = line;
     p = append(p, "Kernel signature: ");
     p = append(p, kernel_signature_valid() ? "OK" : "off");
+    *p = 0;
+    show(line);
+    p = line;
+    p = append(p, "Kernel base: ");
+    p = append_hex(p, (uint64_t)(uintptr_t)__ImageBase);
     *p = 0;
     show(line);
     p = line;
@@ -535,6 +535,7 @@ void security_report(void (*show)(const char *)) {
     p = append(p, "Spectre: lfence barriers, IBPB on switch");
     *p = 0;
     show(line);
+    iommu_report(show);
     p = line;
     p = append(p, "Network: drop inbound, filtered ");
     p = append_number(p, net_filtered_packets());

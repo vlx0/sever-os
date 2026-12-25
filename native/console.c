@@ -2,7 +2,7 @@
 #include "process.h"
 #include "accounts.h"
 
-enum { MAX_ROWS = 14, LINE_BYTES = 96 };
+enum { MAX_ROWS = 16, LINE_BYTES = 96 };
 static const struct screen *display;
 static unsigned x0, y0, scale, cols, rows, used;
 static char history[MAX_ROWS][LINE_BYTES];
@@ -282,6 +282,7 @@ static int command(void) {
         process_selftest(line);
         process_kpti_selftest(line);
         accounts_selftest(line);
+        iommu_selftest(line);
     } else if (equals(name, "security")) {
         security_report(line);
     } else if (equals(name, "mem")) {

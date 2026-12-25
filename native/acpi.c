@@ -87,6 +87,7 @@ static uint64_t hpet_address, mcfg_base;
 static uint8_t mcfg_start_bus, mcfg_end_bus;
 static uint8_t acpi_revision;
 static unsigned table_count;
+static int iommu_kind;
 static char oem_id[7], oem_table_id[9];
 
 static int same(const char *a, const char *b, unsigned n) {
@@ -219,8 +220,11 @@ void acpi_init(uint64_t rsdp_hint) {
         const struct acpi_header *h = physical(address);
         if (!same(h->signature, "FACP", 4) && !same(h->signature, "APIC", 4) &&
             !same(h->signature, "HPET", 4) && !same(h->signature, "MCFG", 4) &&
-            !same(h->signature, "DSDT", 4) && !same(h->signature, "SSDT", 4)) continue;
+            !same(h->signature, "DSDT", 4) && !same(h->signature, "SSDT", 4) &&
+            !same(h->signature, "DMAR", 4) && !same(h->signature, "IVRS", 4)) continue;
         ++table_count;
+        if (same(h->signature, "DMAR", 4)) iommu_kind = 1;
+        else if (same(h->signature, "IVRS", 4)) iommu_kind = 2;
         if (same(h->signature, "FACP", 4) && h->length >= 116) {
             fadt = (const struct acpi_fadt *)h;
             for (unsigned k = 0; k < 8; ++k) oem_table_id[k] = h->oem_table_id[k];
@@ -263,6 +267,8 @@ void acpi_init(uint64_t rsdp_hint) {
     serial_text(" cpus="); serial_hex(cpu_count);
     serial_text("\r\n");
 }
+
+int acpi_iommu_kind(void) { return iommu_kind; }
 
 static char *put_text(char *out, const char *text) {
     while (*text) *out++ = *text++;

@@ -199,6 +199,7 @@ _Noreturn void kernel_run(const struct boot_info *boot) {
     serial_hex(timer_ticks());
     serial_text("\r\n");
     net_init();
+    iommu_init();
     accounts_init();
     serial_text(shown ? "SEVER NATIVE: SCREEN READY\r\n" : "SEVER NATIVE: NO SCREEN\r\n");
     if (passed && shown && start_keyboard())
