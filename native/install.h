@@ -7,6 +7,8 @@ enum { APP_LIMIT = 4176, APP_SLOTS = 16, APP_BANK_SECTORS = 10,
 uint32_t disk_crc(const uint8_t *bytes, unsigned size);
 int app_disk_available(void);
 int app_sector(unsigned index, uint8_t bytes[512], int write);
+int home_meta_read(unsigned index, uint8_t bytes[512]);
+int home_meta_write(unsigned index, const uint8_t bytes[512]);
 int valid_app(const uint8_t *image, unsigned size);
 const char *install_app(const char *name, int removable);
 void installed_list(void (*entry)(const char *), void (*error)(const char *));

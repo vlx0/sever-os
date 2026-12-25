@@ -1,4 +1,5 @@
 #include "install.h"
+#include "accounts.h"
 
 /* Secondary IDE master, LBA28, 512-byte sectors. Only an existing Sever
    volume with a valid header is writable. The kernel never formats disks. */
@@ -41,7 +42,7 @@ static int ide_ready(int data_phase) {
 }
 
 static int transfer(unsigned lba, union sector *block, int write) {
-    if (lba > 2*SLOTS + APP_SECTORS || (write && !lba)) return 0;
+    if (lba > 2*SLOTS + APP_SECTORS + ACCOUNT_SECTORS - 1 || (write && !lba)) return 0;
     out8(BASE + 6, 0xe0);
     settle();
     if (!ide_ready(-1)) return 0;
@@ -106,6 +107,22 @@ int app_sector(unsigned index, uint8_t bytes[512], int write) {
     return 1;
 }
 
+/* Accounts and file ownership live in the sectors after the application area. */
+int home_meta_read(unsigned index, uint8_t bytes[512]) {
+    union sector data;
+    if (index >= ACCOUNT_SECTORS || !mounted()) return 0;
+    if (!transfer(1 + 2*SLOTS + APP_SECTORS + index, &data, 0)) return 0;
+    for (unsigned i = 0; i < 512; ++i) bytes[i] = data.bytes[i];
+    return 1;
+}
+
+int home_meta_write(unsigned index, const uint8_t bytes[512]) {
+    union sector data;
+    if (index >= ACCOUNT_SECTORS || !mounted()) return 0;
+    for (unsigned i = 0; i < 512; ++i) data.bytes[i] = bytes[i];
+    return transfer(1 + 2*SLOTS + APP_SECTORS + index, &data, 1);
+}
+
 /* 0 is unused, 1 is valid, -1 is damaged. A damaged record never supersedes
    its older valid copy. Report corruption if neither copy is usable. */
 static int record_state(const union sector *b) {
@@ -149,15 +166,15 @@ int home_save(const char *name, const char *text, unsigned size) {
     while (n < 32 && name[n] && name_byte(name[n])) ++n;
     if (!n || n == 32 || name[n] || matches(name,".") || matches(name,"..") ||
         size > TEXT_BYTES || !mounted()) return 0;
-    unsigned destination = 0;
+    unsigned destination = 0, slot_index = SLOTS;
     uint64_t generation = 1;
-    int damaged = 0;
+    int damaged = 0, existing = 0;
     for (unsigned index = 0; index < SLOTS; ++index) {
         struct slot slot;
         int state = read_slot(index, &slot);
         if (state < 0) { damaged = 1; continue; }
         if (!state) {
-            if (!destination) destination = 1 + 2*index;
+            if (!destination) { destination = 1 + 2*index; slot_index = index; }
             continue;
         }
         struct record *old = &slot.copies[slot.newest].file;
@@ -165,10 +182,19 @@ int home_save(const char *name, const char *text, unsigned size) {
             if (old->generation == UINT64_MAX) return 0;
             generation = old->generation + 1;
             destination = 1 + 2*index + (1-slot.newest);
+            slot_index = index;
+            existing = 1;
             break;
         }
     }
     if (!destination || (damaged && generation == 1)) return 0;
+    uint32_t owner = accounts_uid();
+    uint16_t mode = FILE_MODE_PRIVATE;
+    if (existing) {
+        owner = accounts_file_owner(slot_index);
+        mode = accounts_file_mode(slot_index);
+        if (!security_file_permission(owner, mode, ACCESS_WRITE)) return 0;
+    }
     union sector data;
     for (unsigned i = 0; i < SECTOR; ++i) data.bytes[i] = 0;
     struct record *f = &data.file;
@@ -180,6 +206,7 @@ int home_save(const char *name, const char *text, unsigned size) {
     union sector verify;
     if (!transfer(destination,&data,1) || !transfer(destination,&verify,0)) return 0;
     for (unsigned i = 0; i < SECTOR; ++i) if (data.bytes[i] != verify.bytes[i]) return 0;
+    if (!existing) accounts_set_file(slot_index, owner, mode);
     return 1;
 }
 
@@ -192,8 +219,10 @@ static int scan_directory(const char *name, char *out, void (*entry)(const char 
         if (state < 0) { damaged = 1; continue; }
         if (!state) continue;
         struct record *f = &slot.copies[slot.newest].file;
-        if (!name) { entry(f->name); continue; }
+        int readable = security_file_permission(accounts_file_owner(i), accounts_file_mode(i), ACCESS_READ);
+        if (!name) { if (readable) entry(f->name); continue; }
         if (matches(name, f->name)) {
+            if (!readable) return HOME_DENIED;
             for (unsigned k = 0; k < f->text_bytes; ++k) out[k] = f->text[k];
             out[f->text_bytes] = 0;
             return f->text_bytes;
@@ -207,12 +236,43 @@ int home_load(const char *name, char out[NOTE_BYTES + 1]) { return scan_director
 
 static const char *read_error(int result) {
     if (result == HOME_DAMAGED) return "Some home records could not be read.";
+    if (result == HOME_DENIED) return "Permission denied.";
     return result == HOME_MISSING ? "File not found." : "Home volume unavailable.";
 }
 
 void home_list(void (*entry)(const char *), void (*error)(const char *)) {
     int result = scan_directory(NULL, NULL, entry);
     if (result < 0) error(read_error(result));
+    else serial_text("SEVER NATIVE: HOME LIST OK\r\n");
+}
+
+void home_list_long(void (*entry)(const char *), void (*error)(const char *)) {
+    if (!mounted()) { error("Home volume unavailable."); return; }
+    int damaged = 0;
+    for (unsigned i = 0; i < SLOTS; ++i) {
+        struct slot slot;
+        int state = read_slot(i, &slot);
+        if (state < 0) { damaged = 1; continue; }
+        if (!state) continue;
+        struct record *f = &slot.copies[slot.newest].file;
+        uint32_t owner = accounts_file_owner(i);
+        uint16_t mode = accounts_file_mode(i);
+        if (!security_file_permission(owner, mode, ACCESS_READ)) continue;
+        char text[64], *p = text;
+        *p++ = '-'; *p++ = 'r'; *p++ = 'w';
+        *p++ = '-'; *p++ = '-'; *p++ = '-'; *p++ = '-';
+        *p++ = (mode & MODE_OTHERS_READ) ? 'r' : '-';
+        *p++ = (mode & MODE_OTHERS_WRITE) ? 'w' : '-';
+        *p++ = '-';
+        *p++ = ' ';
+        const char *name = accounts_name(owner);
+        while (*name) *p++ = *name++;
+        *p++ = ' ';
+        for (unsigned k = 0; k < f->name_bytes; ++k) *p++ = f->name[k];
+        *p = 0;
+        entry(text);
+    }
+    if (damaged) error("Some home records could not be read.");
     else serial_text("SEVER NATIVE: HOME LIST OK\r\n");
 }
 

@@ -58,6 +58,7 @@ enum cd_result cd_load(const char *name, uint8_t *out, unsigned capacity, unsign
 int home_save(const char *name, const char *text, unsigned size);
 void home_read(const char *name, void (*show)(const char *));
 void home_list(void (*entry)(const char *), void (*error)(const char *));
+void home_list_long(void (*entry)(const char *), void (*error)(const char *));
 int home_load(const char *name, char out[NOTE_BYTES + 1]);
 struct process;
 int show_note_page(const struct note_page *);
@@ -149,6 +150,15 @@ struct ed25519_part { const uint8_t *data; size_t length; };
 int ed25519_verify_parts(const uint8_t signature[64], const struct ed25519_part *parts,
                          unsigned count, const uint8_t public_key[32]);
 int ed25519_selftest(void);
+struct sha512 {
+    uint64_t h[8];
+    uint64_t bytes;
+    uint8_t buffer[128];
+    unsigned used;
+};
+void sha512_init(struct sha512 *c);
+void sha512_update(struct sha512 *c, const uint8_t *data, size_t length);
+void sha512_final(struct sha512 *c, uint8_t out[64]);
 extern const uint8_t sever_app_key[32];
 void process_init_stack(void);
 int process_guard_active(void);

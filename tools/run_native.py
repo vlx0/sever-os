@@ -760,6 +760,68 @@ def check_home(machine, work, iso, memory, disk, serial, gui_note=None):
         print("PASS editor: create, multiline middle edit, Ctrl+S, double-click, discard, exact disk contents and reopened pixels after cold boot")
 
 
+def check_accounts(machine, serial, work, memory, iso, disk, editor_open):
+    serial = work / "after-reboot.log"
+
+    def command(text, pattern, timeout=15):
+        offset = serial.stat().st_size
+        vbox("controlvm", machine, "keyboardputstring", text)
+        vbox("controlvm", machine, "keyboardputscancode", "1c", "9c")
+        return wait_for_guest(serial, pattern, offset, timeout)
+
+    def type_command(text):
+        vbox("controlvm", machine, "keyboardputstring", text)
+        vbox("controlvm", machine, "keyboardputscancode", "1c", "9c")
+
+    offset = serial.stat().st_size
+    vbox("controlvm", machine, "keyboardputscancode", "01", "81")
+    if editor_open:
+        wait_for_guest(serial, rb"SEVER EDITOR: CLOSE\r\n", offset)
+        time.sleep(0.8)
+        if b"SEVER NATIVE: CONSOLE READY\r\n" not in serial.read_bytes()[offset:]:
+            offset = serial.stat().st_size
+            vbox("controlvm", machine, "keyboardputstring", "t")
+            wait_for_guest(serial, rb"SEVER NATIVE: CONSOLE READY\r\n", offset)
+    else:
+        wait_for_guest(serial, rb"SEVER NATIVE: DESKTOP READY\r\n", offset)
+        offset = serial.stat().st_size
+        vbox("controlvm", machine, "keyboardputstring", "t")
+        wait_for_guest(serial, rb"SEVER NATIVE: CONSOLE READY\r\n", offset)
+    command("whoami", rb"WHOAMI name=admin uid=0x0+ admin=0x0*1\r\n")
+    command("useradd bob secret", rb"USERADD ok=0x0*1 uid=0x0+\r\n")
+    command("login bob secret", rb"LOGIN ok=0x0*1 uid=0x0*3e9\r\n")
+    command("whoami", rb"WHOAMI name=bob uid=0x0*3e9 admin=0x0+\r\n")
+    command("ls /home", rb"HOME LIST OK\r\n")
+    capture_line(machine, work / "accounts-bob-list.png", "test.txt", exact=True, present=False)
+    type_command("cat /home/test.txt")
+    capture_line(machine, work / "accounts-denied.png", "Permission denied.")
+    command("run note.app bob.txt bobfile", rb"APP RETURN status=0x0+ root=restored\r\n")
+    command("ls -l /home", rb"HOME LIST OK\r\n")
+    capture_line(machine, work / "accounts-bob-long.png", "-rw------- bob bob.txt")
+    command("install /media/hello.app", rb"DENIED cmd=install\r\n")
+    command("useradd eve pass", rb"DENIED cmd=useradd\r\n")
+    command("passwd secret newpass", rb"PASSWD ok=0x0*1\r\n")
+    command("login bob wrong", rb"LOGIN ok=0x0+ uid=0x0*3e9\r\n")
+    command("login bob newpass", rb"LOGIN ok=0x0*1 uid=0x0*3e9\r\n")
+    command("logout", rb"LOGOUT uid=0x0+\r\n")
+    command("whoami", rb"WHOAMI name=admin uid=0x0+ admin=0x0*1\r\n")
+    command("ls -l /home", rb"HOME LIST OK\r\n")
+    capture_line(machine, work / "accounts-admin-long.png", "-rw------- admin test.txt")
+    capture_line(machine, work / "accounts-admin-long2.png", "-rw------- bob bob.txt")
+    command("cat /home/bob.txt", rb"HOME READ crc=0x[0-9a-f]+\r\n")
+    vbox("controlvm", machine, "poweroff")
+    serial = work / "accounts-reboot.log"
+    start(machine, machine_info(machine), memory, iso, serial, "headless", disk)
+    open_terminal(machine, serial)
+    command("login bob newpass", rb"LOGIN ok=0x0*1 uid=0x0*3e9\r\n")
+    command("whoami", rb"WHOAMI name=bob uid=0x0*3e9 admin=0x0+\r\n")
+    command("ls /home", rb"HOME LIST OK\r\n")
+    capture_line(machine, work / "accounts-reboot-bob.png", "bob.txt", exact=True)
+    capture_line(machine, work / "accounts-reboot-bob2.png", "test.txt", exact=True, present=False)
+    command("logout", rb"LOGOUT uid=0x0+\r\n")
+    print("PASS accounts: salted passwords, login, admin-only install, per-user file modes, persisted across reboot")
+
+
 def check_boot(memory, iso=ISO, *, interactive=False, process_fixture=False, pointer_check=None):
     if importlib.util.find_spec("PIL") is None:
         raise RuntimeError("Install Pillow for screenshot checks: python -m pip install --target .build/python Pillow")
@@ -840,6 +902,7 @@ def check_boot(memory, iso=ISO, *, interactive=False, process_fixture=False, poi
             check_console(machine, serial, work, iso)
             check_programs(machine, serial, work, process_fixture)
             check_home(machine, work, iso, memory, disk, serial, gui_note)
+            check_accounts(machine, serial, work, memory, iso, disk, gui_note is not None)
         print(f"PASS with {memory} MiB: {entries} descriptors, pages {first:#x} and {second:#x}")
         print(screenshot)
     finally:

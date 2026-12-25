@@ -35,7 +35,7 @@ def compile_efi(work, *, extra_source=None, entry="efi_main"):
                ("uefi.c", "kernel.c", "entry.S", "interrupts.c", "keyboard.c", "console.c",
                 "cdrom.c", "tasks.c", "process.c", "home.c", "install.c", "memory.c",
                 "cpu.c", "pci.c", "gpu.c", "usb.c", "acpi.c", "smbios.c", "battery.c", "net.c", "security.c", "desktop.c",
-                "ed25519.c", "signing.c")]
+                "ed25519.c", "signing.c", "accounts.c")]
     sources.append(build_art(work))
     if extra_source:
         sources.append(extra_source)

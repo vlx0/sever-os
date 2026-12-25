@@ -7,7 +7,7 @@ enum { KEY_START = 128, KEY_UP, KEY_DOWN, KEY_CLOCK, KEY_LEFT, KEY_RIGHT,
        KEY_HOME, KEY_END, KEY_DELETE, KEY_SAVE, KEY_NEW, KEY_ABORT, KEY_SWITCH };
 enum { NOTE_SAVED, NOTE_NEW, NOTE_CHANGED, NOTE_FULL, NOTE_SAVE_FAILED, NOTE_CONFIRM, NOTE_INPUT_LOST };
 enum { NOTE_CLICK = 1024, NOTE_DISCARD = 2000 };
-enum { HOME_UNAVAILABLE = -1, HOME_MISSING = -2, HOME_DAMAGED = -3 };
+enum { HOME_UNAVAILABLE = -1, HOME_MISSING = -2, HOME_DAMAGED = -3, HOME_DENIED = -4 };
 
 /* Bounded snapshot passed from the foreground user program to the desktop. */
 struct note_page {

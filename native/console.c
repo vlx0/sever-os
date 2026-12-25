@@ -1,5 +1,6 @@
 #include "install.h"
 #include "process.h"
+#include "accounts.h"
 
 enum { MAX_ROWS = 14, LINE_BYTES = 96 };
 static const struct screen *display;
@@ -14,6 +15,36 @@ static int terminal_active;
 static int equals(const char *a, const char *b) {
     while (*a && *a == *b) { ++a; ++b; }
     return *a == *b;
+}
+
+static char *put(char *p, const char *s) {
+    while (*s) *p++ = *s++;
+    return p;
+}
+
+static char *put_number(char *p, uint64_t value) {
+    char buf[21];
+    const char *s = decimal(value, buf);
+    while (*s) *p++ = *s++;
+    return p;
+}
+
+static int split2(char *args, char *first, unsigned first_size, char *second, unsigned second_size) {
+    while (*args == ' ') ++args;
+    unsigned n = 0;
+    while (*args && *args != ' ') {
+        if (n + 1 >= first_size) return 0;
+        first[n++] = *args++;
+    }
+    first[n] = 0;
+    while (*args == ' ') ++args;
+    n = 0;
+    while (*args) {
+        if (n + 1 >= second_size) return 0;
+        second[n++] = *args++;
+    }
+    second[n] = 0;
+    return first[0] != 0;
 }
 
 static void paint(unsigned row, const char *s) {
@@ -61,6 +92,15 @@ static void line(const char *s) {
     } while (*s);
 }
 
+static int require_admin(const char *name) {
+    if (security_capable(CAP_ADMIN)) return 1;
+    line("Permission denied.");
+    serial_text("SEVER NATIVE: DENIED cmd=");
+    serial_text(name);
+    serial_text("\r\n");
+    return 0;
+}
+
 static void app_output(const char *message) {
     line(message);
     redraw();
@@ -105,19 +145,86 @@ static int command(void) {
         line("gpu  acpi  smbios  battery  rtc  poweroff  reboot");
         line("net  dhcp  ping IP  dns NAME  nettest  security  crypto  systest");
         line("install /media/FILE.APP   ls /apps   run /apps/FILE.APP");
+        line("whoami  users  useradd NAME PASS  login NAME PASS  logout  passwd OLD NEW");
     } else if (equals(name, "poweroff")) {
+        if (!require_admin("poweroff")) return 0;
         line("Powering off...");
         acpi_poweroff();
     } else if (equals(name, "reboot")) {
+        if (!require_admin("reboot")) return 0;
         line("Rebooting...");
         acpi_reboot();
     } else if (equals(name, "install")) {
+        if (!require_admin("install")) return 0;
         const char *prefix = "/media/";
         unsigned k=0;
         while (prefix[k] && args[k] == prefix[k]) ++k;
         const char *error = !prefix[k] ? install_app(args+k,1) : install_app(args,0);
         line(error ? error : "Installed in /apps.");
         if (error) { serial_text("SEVER INSTALL: "); serial_text(error); serial_text("\r\n"); }
+    } else if (equals(name, "whoami")) {
+        struct account *a = accounts_current();
+        char text[80], *p = text;
+        p = put(p, a->name);
+        p = put(p, " (uid "); p = put_number(p, a->uid);
+        p = put(p, a->admin ? ", admin)" : ", user)");
+        *p = 0;
+        line(text);
+        serial_text("SEVER NATIVE: WHOAMI name="); serial_text(a->name);
+        serial_text(" uid="); serial_hex(a->uid);
+        serial_text(" admin="); serial_hex(a->admin);
+        serial_text("\r\n");
+    } else if (equals(name, "users")) {
+        for (unsigned i = 0; i < ACCOUNT_MAX; ++i) {
+            struct account *a = accounts_at(i);
+            if (!a) continue;
+            char text[80], *p = text;
+            p = put(p, a->name);
+            p = put(p, " (uid "); p = put_number(p, a->uid);
+            p = put(p, a->admin ? ", admin)" : ", user)");
+            *p = 0;
+            line(text);
+        }
+    } else if (equals(name, "useradd")) {
+        char user[ACCOUNT_NAME], pass[64];
+        if (!require_admin("useradd")) {
+        } else if (!split2(args, user, sizeof(user), pass, sizeof(pass)) || !pass[0]) {
+            line("Usage: useradd NAME PASSWORD");
+        } else {
+            int ok = accounts_add(user, pass, 0);
+            line(ok ? "User created." : "Cannot create user.");
+            serial_text("SEVER NATIVE: USERADD ok="); serial_hex((uint64_t)ok);
+            serial_text(" uid="); serial_hex(accounts_uid());
+            serial_text("\r\n");
+        }
+    } else if (equals(name, "login")) {
+        char user[ACCOUNT_NAME], pass[64];
+        if (!split2(args, user, sizeof(user), pass, sizeof(pass))) {
+            line("Usage: login NAME PASSWORD");
+        } else {
+            int ok = accounts_login(user, pass);
+            char text[80], *p = text;
+            if (ok) { p = put(p, "Logged in as "); p = put(p, user); p = put(p, "."); }
+            else p = put(p, "Login failed.");
+            *p = 0;
+            line(text);
+            serial_text("SEVER NATIVE: LOGIN ok="); serial_hex((uint64_t)ok);
+            serial_text(" uid="); serial_hex(accounts_uid());
+            serial_text("\r\n");
+        }
+    } else if (equals(name, "logout")) {
+        accounts_logout();
+        line("Logged out.");
+        serial_text("SEVER NATIVE: LOGOUT uid="); serial_hex(accounts_uid()); serial_text("\r\n");
+    } else if (equals(name, "passwd")) {
+        char old[64], fresh[64];
+        if (!split2(args, old, sizeof(old), fresh, sizeof(fresh)) || !fresh[0]) {
+            line("Usage: passwd OLD NEW");
+        } else {
+            int ok = accounts_set_password(equals(old, "-") ? "" : old, fresh);
+            line(ok ? "Password changed." : "Wrong password.");
+            serial_text("SEVER NATIVE: PASSWD ok="); serial_hex((uint64_t)ok); serial_text("\r\n");
+        }
     } else if (equals(name, "run")) {
         char *tail = args;
         while (*tail && *tail != ' ') ++tail;
@@ -174,6 +281,7 @@ static int command(void) {
     } else if (equals(name, "systest")) {
         process_selftest(line);
         process_kpti_selftest(line);
+        accounts_selftest(line);
     } else if (equals(name, "security")) {
         security_report(line);
     } else if (equals(name, "mem")) {
@@ -196,6 +304,7 @@ static int command(void) {
         serial_text("\r\n");
     } else if (equals(name, "ls")) {
         if (equals(args, "/home") || equals(args, "/home/")) home_read(NULL, line);
+        else if (equals(args, "-l /home") || equals(args, "-l /home/")) home_list_long(line, line);
         else if (equals(args,"/media") || equals(args,"/media/")) media_directory(line,line);
         else if (equals(args,"/apps") || equals(args,"/apps/")) installed_list(line,line);
         else if (!*args || equals(args, "/")) cd_list(line);

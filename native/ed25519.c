@@ -53,13 +53,6 @@ static const uint64_t sha_k[80] = {
     UINT64_C(0x4cc5d4becb3e42b6), UINT64_C(0x597f299cfc657e2a), UINT64_C(0x5fcb6fab3ad6faec), UINT64_C(0x6c44198c4a475817)
 };
 
-struct sha512 {
-    uint64_t h[8];
-    uint64_t bytes;
-    uint8_t buffer[128];
-    unsigned used;
-};
-
 static void sha512_block(struct sha512 *c, const uint8_t *p) {
     uint64_t w[80];
     for (int i = 0; i < 16; ++i) w[i] = load64_be(p + i * 8);
@@ -84,7 +77,7 @@ static void sha512_block(struct sha512 *c, const uint8_t *p) {
     c->h[4] += e; c->h[5] += f; c->h[6] += g; c->h[7] += h;
 }
 
-static void sha512_init(struct sha512 *c) {
+void sha512_init(struct sha512 *c) {
     c->h[0] = UINT64_C(0x6a09e667f3bcc908); c->h[1] = UINT64_C(0xbb67ae8584caa73b);
     c->h[2] = UINT64_C(0x3c6ef372fe94f82b); c->h[3] = UINT64_C(0xa54ff53a5f1d36f1);
     c->h[4] = UINT64_C(0x510e527fade682d1); c->h[5] = UINT64_C(0x9b05688c2b3e6c1f);
@@ -93,7 +86,7 @@ static void sha512_init(struct sha512 *c) {
     c->used = 0;
 }
 
-static void sha512_update(struct sha512 *c, const uint8_t *data, size_t length) {
+void sha512_update(struct sha512 *c, const uint8_t *data, size_t length) {
     c->bytes += length;
     while (length) {
         unsigned room = 128 - c->used;
@@ -106,7 +99,7 @@ static void sha512_update(struct sha512 *c, const uint8_t *data, size_t length) 
     }
 }
 
-static void sha512_final(struct sha512 *c, uint8_t out[64]) {
+void sha512_final(struct sha512 *c, uint8_t out[64]) {
     uint64_t bits = c->bytes * 8;
     uint8_t pad = 0x80;
     sha512_update(c, &pad, 1);

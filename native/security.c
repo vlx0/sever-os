@@ -1,4 +1,5 @@
 #include "platform.h"
+#include "accounts.h"
 
 /* CPU and kernel memory hardening, modelled on Linux x86-64 protections:
    NX, CR0.WP, SMEP/SMAP/UMIP when the CPU reports them, stack canaries,
@@ -524,6 +525,7 @@ void security_report(void (*show)(const char *)) {
     p = append_number(p, process_syscall_bad_args());
     *p = 0;
     show(line);
+    accounts_report(show);
     p = line;
     p = append(p, "Allocator: zero on alloc, poison on free, double-free ");
     p = append_number(p, pmm_double_frees());
