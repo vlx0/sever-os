@@ -1,0 +1,5 @@
+[begin] (Север)
+[exec] (Файлы) {/etc/sever/severctl files}
+[exec] (Терминал) {/etc/sever/severctl terminal}
+[exec] (Параметры) {/etc/sever/severctl settings}
+[end]

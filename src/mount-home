@@ -1,0 +1,40 @@
+#!/bin/sh
+# Only attach volumes made from the Sever home template. Never format a device.
+uuid=2fc224b0-24ab-487a-9bdb-24c2fdb18f91
+mkdir -p /run/sever
+state=live
+attempt=0
+while [ "$attempt" -lt 60 ]; do
+    found=
+    for disk in /sys/block/sd*; do
+        [ -d "$disk" ] || continue
+        device="/dev/${disk##*/}"
+        identity=$(blkid "$device" 2>/dev/null) || continue
+        case "$identity" in *"UUID=\"$uuid\""*) ;; *) continue ;; esac
+        case "$identity" in *'LABEL="SEVER_HOME"'*) ;; *) continue ;; esac
+        if [ -n "$found" ]; then found=ambiguous; break; fi
+        found=$device
+    done
+    [ -n "$found" ] && break
+    sleep 0.1
+    attempt=$((attempt+1))
+done
+if [ -n "$found" ] && [ "$found" != ambiguous ]; then
+    if mount -t ext4 -o rw,noatime,nosuid,nodev,errors=remount-ro "$found" /home ||
+       mount -t ext4 -o ro,noload,nosuid,nodev "$found" /home; then
+        state=disk
+        if [ ! -d /home/guest ]; then
+            stage=$(mktemp -d /home/.guest-XXXXXX) &&
+                mkdir "$stage/Documents" &&
+                cp /etc/sever/Readme.txt "$stage/Readme.txt" &&
+                mv -T "$stage" /home/guest || state=error
+        fi
+        if [ "$state" = error ]; then umount /home || exit 1; fi
+    else
+        state=error
+    fi
+elif [ "$found" = ambiguous ]; then
+    state=error
+fi
+printf '%s\n' "$state" > /run/sever/home-mode
+echo "SEVER home $state $found" > /dev/ttyS0 || :

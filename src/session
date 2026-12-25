@@ -1,0 +1,30 @@
+#!/bin/sh
+export HOME=/home/guest TERM=linux PATH=/usr/bin:/bin
+while true; do
+    cd "$HOME" || exit 1
+    /etc/sever/session-x
+    action=$?
+    stty sane
+    if [ "$action" = 11 ] || [ "$action" = 12 ]; then
+        cd / || exit 1
+        sync
+        if [ "$(cat /run/sever/home-mode)" != disk ] || umount -r /home; then
+            echo 'SEVER storage shutdown ready' >/dev/ttyS0
+            if [ "$action" = 11 ]; then poweroff -f; else reboot -f; fi
+        fi
+        echo 'Home disk is busy. Close open processes before shutdown.' >/dev/ttyS0
+        cd "$HOME" || exit 1
+    fi
+    clear
+    if [ "$action" != 10 ]; then
+        echo "Sever: graphical session stopped. Recovery console."
+    fi
+    echo 'Sever 0.2 / GNU Bash'
+    echo 'Type exit to return to the desktop.'
+    if [ "$(cat /run/sever/home-mode)" = disk ]; then
+        echo 'Your home directory is on the virtual disk.'
+    else
+        echo 'Temporary session. Your files will be lost at shutdown.'
+    fi
+    /bin/bash --noprofile --rcfile /etc/bashrc -i
+done

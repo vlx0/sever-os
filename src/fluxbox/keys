@@ -1,0 +1,21 @@
+OnTitlebar Mouse1 :MacroCmd {Focus} {Raise} {ActivateTab}
+OnTitlebar Move1 :StartMoving
+OnTitlebar Double Mouse1 :Maximize
+OnWindow Mouse1 :MacroCmd {Focus} {Raise}
+OnLeftGrip Move1 :StartResizing bottomleft
+OnRightGrip Move1 :StartResizing bottomright
+OnWindowBorder Move1 :StartResizing nearestcorner
+Mod1 Tab :NextWindow {groups} (workspace=[current])
+Mod1 Shift Tab :PrevWindow {groups} (workspace=[current])
+Mod1 F4 :Close
+Mod4 Up :Maximize
+Mod4 Down :Minimize
+Mod4 Left :MacroCmd {ResizeTo 50% 100%} {MoveTo 0 0 UpperLeft}
+Mod4 Right :MacroCmd {ResizeTo 50% 100%} {MoveTo 0 0 UpperRight}
+Mod4 d :ShowDesktop
+Mod4 Control Right :NextWorkspace
+Mod4 Control Left :PrevWorkspace
+Mod4 e :Exec /etc/sever/severctl files
+Mod4 t :Exec /etc/sever/severctl terminal
+Mod4 n :Exec /etc/sever/severctl notifications
+Control Escape :Exec /etc/sever/severctl menu

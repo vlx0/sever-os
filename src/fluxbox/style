@@ -1,0 +1,30 @@
+window.font: DejaVu Sans-10
+window.justify: left
+window.title.height: 34
+window.title.focus: flat solid
+window.title.focus.color: #274f52
+window.title.unfocus: flat solid
+window.title.unfocus.color: #c9dbd6
+window.label.focus: parentrelative
+window.label.focus.textColor: #ffffff
+window.label.unfocus: parentrelative
+window.label.unfocus.textColor: #345757
+window.button.focus: parentrelative
+window.button.unfocus: parentrelative
+window.button.focus.picColor: #ffffff
+window.button.unfocus.picColor: #345757
+window.button.pressed: flat solid
+window.button.pressed.color: #557f78
+window.borderColor: #77948a
+window.borderWidth: 1
+window.handleWidth: 4
+window.handle.focus: flat solid
+window.handle.focus.color: #37615f
+window.handle.unfocus: flat solid
+window.handle.unfocus.color: #bfd2cc
+window.grip.focus: flat solid
+window.grip.focus.color: #5a8178
+window.grip.unfocus: flat solid
+window.grip.unfocus.color: #afc4bd
+borderWidth: 1
+bevelWidth: 3

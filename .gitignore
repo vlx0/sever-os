@@ -1,0 +1,5 @@
+.build/
+.vm/
+__pycache__/
+out/
+tools/sever-signing.key

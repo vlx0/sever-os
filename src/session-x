@@ -1,0 +1,52 @@
+#!/bin/sh
+export PATH=/usr/bin:/bin HOME=/home/guest DISPLAY=:0 LANG=C.UTF-8
+export XAUTHORITY=/run/sever/Xauthority
+cd "$HOME" || exit 1
+mkdir -p /run/sever /var/log /var/cache/fontconfig /var/lib/xkb /tmp/.X11-unix "$HOME/.fluxbox" "$HOME/.config/sever"
+chmod 700 /run/sever
+i=0
+while [ "$i" -lt 40 ]; do
+    for event in /sys/class/input/event*; do
+        [ -r "$event/device/name" ] || continue
+        read -r device < "$event/device/name"
+        case "$device" in
+            *keyboard*|*Keyboard*) ln -sf "/dev/input/${event##*/}" /run/sever/keyboard ;;
+            *Mouse*|*mouse*) ln -sf "/dev/input/${event##*/}" /run/sever/mouse ;;
+        esac
+    done
+    if [ -c /run/sever/keyboard ] && [ -c /run/sever/mouse ]; then break; fi
+    sleep 0.1
+    i=$((i+1))
+done
+cookie=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+touch "$XAUTHORITY"
+chmod 600 "$XAUTHORITY"
+xauth -f "$XAUTHORITY" add :0 MIT-MAGIC-COOKIE-1 "$cookie" || exit 1
+wmconfig="$HOME/.fluxbox/init"
+if [ ! -f "$wmconfig" ]; then
+    cp /etc/sever/fluxbox/init "$wmconfig" || wmconfig=/etc/sever/fluxbox/init
+fi
+Xorg :0 vt1 -keeptty -noreset -nolisten tcp -auth "$XAUTHORITY" -config /etc/sever/xorg.conf -fp /usr/share/fonts/X11/misc -extension GLX -logfile /var/log/Xorg.log >/run/sever/xserver.log 2>&1 &
+xpid=$!
+i=0
+until xprop -root >/dev/null 2>&1; do
+    if ! kill -0 "$xpid" 2>/dev/null || [ "$i" -ge 100 ]; then
+        tail -30 /var/log/Xorg.log >/dev/ttyS0
+        kill "$xpid" 2>/dev/null
+        wait "$xpid"
+        exit 1
+    fi
+    sleep 0.1
+    i=$((i+1))
+done
+fluxbox -rc "$wmconfig" >/run/sever/wm.log 2>&1 &
+wmpid=$!
+/bin/start-key &
+keypid=$!
+wish8.6 /etc/sever/shell.tcl >/run/sever/shell.log 2>&1
+status=$?
+if [ "$status" -ne 0 ]; then cat /run/sever/shell.log >/dev/ttyS0; fi
+kill "$keypid" "$wmpid" "$xpid" 2>/dev/null
+wait "$wmpid" 2>/dev/null
+wait "$xpid" 2>/dev/null
+exit "$status"

@@ -1,0 +1,31 @@
+#!/bin/sh
+export PATH=/bin
+/bin/busybox --install -s /bin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+ln -s /proc/self/fd /dev/fd
+ln -s /proc/self/fd/0 /dev/stdin
+ln -s /proc/self/fd/1 /dev/stdout
+ln -s /proc/self/fd/2 /dev/stderr
+mount -t sysfs sysfs /sys
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+hostname sever
+echo 1 > /proc/sys/kernel/printk
+for module in /drivers/*.ko; do
+    [ -f "$module" ] && insmod "$module"
+done
+until /bin/sh /etc/sever/mount-home; do
+    echo "SEVER home setup failed" > /dev/ttyS0
+    echo 'Home setup failed. Unmount /home before exiting this recovery shell.' >/dev/tty1
+    setsid -c /bin/sh -i </dev/tty1 >/dev/tty1 2>&1
+    while grep -qs ' /home ' /proc/mounts; do
+        umount /home && break
+        setsid -c /bin/sh -i </dev/tty1 >/dev/tty1 2>&1
+    done
+done
+echo "SEVER init ready" > /dev/ttyS0
+while true; do
+    setsid -c /bin/sh /etc/session </dev/tty1 >/dev/tty1 2>&1
+    sleep 1
+done

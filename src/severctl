@@ -1,0 +1,16 @@
+#!/bin/sh
+case "$1" in
+    menu|files|terminal|settings|calendar|notifications|layout|restart|power)
+        printf '%s\n' "$1" > /run/sever/control ;;
+    notify)
+        # A notification occupies one bounded record on the session FIFO.
+        msg=$(printf '%.300s' "$2" | tr '\r\n\t' '   ')
+        case "$3" in files|settings|terminal) action=$3 ;; *) action='' ;; esac
+        path=''
+        if [ "$action" = files ] && [ "${#4}" -le 512 ] && [ -f "$4" ]; then
+            clean=$(printf '%s' "$4" | tr -d '\r\n\t')
+            [ "$clean" = "$4" ] && path=$clean
+        fi
+        printf 'notify\t%s\t%s\t%s\n' "$msg" "$action" "$path" > /run/sever/control ;;
+    *) echo 'severctl notify "message" [files|settings|terminal]' >&2; exit 2 ;;
+esac

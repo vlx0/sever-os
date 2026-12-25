@@ -1,0 +1,4 @@
+PS1='\u@sever:\w\$ '
+export HOME=/home/guest
+alias ll='ls -lah'
+if [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi

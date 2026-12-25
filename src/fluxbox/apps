@@ -1,0 +1,14 @@
+[app] (name=severfiles)
+  [Dimensions] {610 410}
+[end]
+[app] (name=reserve) (class=Toplevel)
+  [Sticky] {yes}
+  [Layer] {Dock}
+  [Deco] {NONE}
+[end]
+[app] (class=SeverPopup)
+  [Deco] {NONE}
+  [Layer] {AboveDock}
+  [IconHidden] {yes}
+  [FocusHidden] {yes}
+[end]
