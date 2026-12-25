@@ -926,3 +926,39 @@ void draw_terminal_frame(const struct screen *screen) {
 int terminal_mouse(const struct input_event *e) {
     return fb && move(e) && inside(width-48, 0, 48, 44);
 }
+
+void desktop_fuzz(void (*show)(const char *)) {
+    unsigned passed = 0, failed = 0;
+    char text[NOTE_BYTES + 1];
+    for (unsigned round = 0; round < 512; ++round) {
+        unsigned length = (unsigned)(security_random() % (NOTE_BYTES + 1));
+        for (unsigned i = 0; i < length; ++i) {
+            uint64_t r = security_random();
+            text[i] = (r & 1) ? '\n' : (char)(' ' + (r >> 8) % 95);
+        }
+        unsigned start = length ? (unsigned)(security_random() % (length + 1)) : 0;
+        unsigned next = note_next_line(text, length, start);
+        unsigned end = note_line_end(text, length, start);
+        if (next > start && next <= length + 1 && end >= start && end <= length) ++passed; else ++failed;
+    }
+    if (fb) {
+        for (unsigned round = 0; round < 256; ++round) {
+            struct input_event e;
+            for (unsigned i = 0; i < sizeof(e); ++i) ((uint8_t *)&e)[i] = 0;
+            uint64_t r = security_random();
+            e.absolute = (int)(r & 1);
+            e.x = (int)(int16_t)(r >> 8);
+            e.y = (int)(int16_t)(r >> 24);
+            e.dx = (int)(int8_t)(r >> 40);
+            e.dy = (int)(int8_t)(r >> 48);
+            handle_event(&e);
+            if (mx >= 0 && mx < width && my >= 0 && my < height) ++passed; else ++failed;
+        }
+    }
+    show(failed ? "GUI fuzz: FAIL" : "GUI fuzz: OK");
+    serial_text("SEVER NATIVE: FUZZ gui passed=");
+    serial_hex(passed);
+    serial_text(" failed=");
+    serial_hex(failed);
+    serial_text("\r\n");
+}

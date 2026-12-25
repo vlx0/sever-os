@@ -289,3 +289,33 @@ void home_read(const char *name, void (*show)(const char *)) {
     }
     show(start);
 }
+
+void home_fuzz(void (*show)(const char *)) {
+    unsigned passed = 0, failed = 0;
+    union sector sector;
+    for (unsigned round = 0; round < 512; ++round) {
+        for (unsigned i = 0; i < SECTOR; ++i) sector.bytes[i] = (uint8_t)security_random();
+        if (record_state(&sector) != 1) ++passed; else ++failed;
+    }
+    for (unsigned round = 0; round < 512; ++round) {
+        for (unsigned i = 0; i < SECTOR; ++i) sector.bytes[i] = 0;
+        struct record *f = &sector.file;
+        f->tag[0]='S'; f->tag[1]='V'; f->tag[2]='F'; f->tag[3]='1';
+        f->generation = 1 + round;
+        f->name_bytes = 4;
+        f->name[0]='t'; f->name[1]='e'; f->name[2]='s'; f->name[3]='t';
+        f->text_bytes = 5;
+        for (unsigned i = 0; i < 5; ++i) f->text[i] = (char)('a' + i);
+        f->crc = disk_crc(sector.bytes, 508);
+        if (record_state(&sector) != 1) { ++failed; continue; }
+        unsigned flip = (unsigned)(security_random() % 508);
+        sector.bytes[flip] ^= (uint8_t)(1u << (security_random() & 7));
+        if (record_state(&sector) == 1) ++failed; else ++passed;
+    }
+    show(failed ? "Disk fuzz: FAIL" : "Disk fuzz: OK");
+    serial_text("SEVER NATIVE: FUZZ disk passed=");
+    serial_hex(passed);
+    serial_text(" failed=");
+    serial_hex(failed);
+    serial_text("\r\n");
+}

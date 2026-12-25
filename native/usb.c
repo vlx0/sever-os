@@ -200,6 +200,24 @@ static char *hex4(char *out, unsigned value) {
     return hex2(out, value & 255);
 }
 
+static void parse_config(const uint8_t *config, unsigned total, struct usb_device *d) {
+    unsigned pos = 0;
+    while (pos + 2 <= total) {
+        unsigned len = config[pos], type = config[pos + 1];
+        if (!len || pos + len > total) break;
+        if (type == 4 && len >= 9) {
+            d->interface_class = config[pos + 5];
+            d->interface_subclass = config[pos + 6];
+            d->interface_protocol = config[pos + 7];
+        } else if (type == 5 && len >= 7 && (config[pos + 2] & 0x80)) {
+            d->endpoint = config[pos + 2] & 0x0f;
+            d->endpoint_mps = config[pos + 4] | (config[pos + 5] << 8);
+            d->endpoint_interval = config[pos + 6];
+        }
+        pos += len;
+    }
+}
+
 static void usb_enumerate(unsigned port) {
     if (usb_device_count == 4) return;
     if (!ohci_port_reset(port)) return;
@@ -226,21 +244,7 @@ static void usb_enumerate(unsigned port) {
     if (total > sizeof(control_buffer)) total = sizeof(control_buffer);
     if (usb_control(address, low_speed, mps, 0x80, 6, 0x0200, 0, config, total, 1) < 0) return;
     d->config_value = config[5];
-    unsigned pos = 0;
-    while (pos + 2 <= total) {
-        unsigned len = config[pos], type = config[pos + 1];
-        if (!len || pos + len > total) break;
-        if (type == 4 && len >= 9) {
-            d->interface_class = config[pos + 5];
-            d->interface_subclass = config[pos + 6];
-            d->interface_protocol = config[pos + 7];
-        } else if (type == 5 && len >= 7 && (config[pos + 2] & 0x80)) {
-            d->endpoint = config[pos + 2] & 0x0f;
-            d->endpoint_mps = config[pos + 4] | (config[pos + 5] << 8);
-            d->endpoint_interval = config[pos + 6];
-        }
-        pos += len;
-    }
+    parse_config(config, total, d);
     if (usb_control(address, low_speed, mps, 0x00, 9, d->config_value, 0, NULL, 0, 0) < 0) return;
     d->configured = 1;
     if (d->interface_class == 3) {
@@ -456,4 +460,31 @@ void usb_report(void (*show)(const char *)) {
         *p = 0;
         show(line);
     }
+}
+
+void usb_fuzz(void (*show)(const char *)) {
+    unsigned passed = 0, failed = 0;
+    for (unsigned round = 0; round < 512; ++round) {
+        uint8_t buffer[256];
+        for (unsigned i = 0; i < sizeof(buffer); ++i) buffer[i] = (uint8_t)security_random();
+        unsigned total = buffer[2] | (buffer[3] << 8);
+        if (total > sizeof(buffer)) total = sizeof(buffer);
+        struct usb_device probe;
+        for (unsigned i = 0; i < sizeof(probe); ++i) ((uint8_t *)&probe)[i] = 0;
+        parse_config(buffer, total, &probe);
+        if (probe.endpoint <= 15) ++passed; else ++failed;
+    }
+    for (unsigned round = 0; round < 512; ++round) {
+        uint8_t usage = (uint8_t)security_random();
+        unsigned mods = (unsigned)(security_random() & 0xff);
+        unsigned caps = 0, caps_down = 0;
+        int key = hid_decode(usage, mods, &caps, &caps_down);
+        if (key >= 0 && key <= KEY_SWITCH) ++passed; else ++failed;
+    }
+    show(failed ? "USB fuzz: FAIL" : "USB fuzz: OK");
+    serial_text("SEVER NATIVE: FUZZ usb passed=");
+    serial_hex(passed);
+    serial_text(" failed=");
+    serial_hex(failed);
+    serial_text("\r\n");
 }

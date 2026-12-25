@@ -146,6 +146,7 @@ static int command(void) {
         line("net  dhcp  ping IP  dns NAME  nettest  security  crypto  systest");
         line("install /media/FILE.APP   ls /apps   run /apps/FILE.APP");
         line("whoami  users  useradd NAME PASS  login NAME PASS  logout  passwd OLD NEW");
+        line("fuzz  ls -l /home");
     } else if (equals(name, "poweroff")) {
         if (!require_admin("poweroff")) return 0;
         line("Powering off...");
@@ -283,6 +284,11 @@ static int command(void) {
         process_kpti_selftest(line);
         accounts_selftest(line);
         iommu_selftest(line);
+    } else if (equals(name, "fuzz")) {
+        home_fuzz(line);
+        usb_fuzz(line);
+        desktop_fuzz(line);
+        draw_terminal_frame(display);
     } else if (equals(name, "security")) {
         security_report(line);
     } else if (equals(name, "mem")) {

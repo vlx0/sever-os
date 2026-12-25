@@ -516,6 +516,14 @@ def check_hardware(machine, serial, work):
     capture_line(machine, work / "systest.png", "DMA: OK")
     if not re.search(rb"SEVER NATIVE: IOMMU passed=0x[0-9a-f]+ failed=0x0+\r\n", serial.read_bytes()):
         raise RuntimeError("DMA guard self-test failed")
+    command("fuzz")
+    for name in ("disk", "usb", "gui"):
+        if not re.search(rb"SEVER NATIVE: FUZZ " + name.encode() + rb" passed=0x[0-9a-f]+ failed=0x0+\r\n",
+                         serial.read_bytes()):
+            raise RuntimeError(f"{name} fuzz self-test failed")
+    capture_line(machine, work / "fuzz.png", "Disk fuzz: OK")
+    capture_line(machine, work / "fuzz.png", "USB fuzz: OK")
+    capture_line(machine, work / "fuzz.png", "GUI fuzz: OK")
     print(f"PASS hardware: CPU {cpu[1].decode()} and {int(pci[1], 16)} PCI devices, cpu, pci, gpu, acpi, smbios, battery, rtc and security commands")
 
 
